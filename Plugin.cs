@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace CanyonWindswept
 {
-    [BepInPlugin("com.community.canyonwindswept", "Canyon Windswept", "1.0.0")]
+    [BepInPlugin("com.community.canyonwindswept", "Canyon Windswept", "1.1.0")]
     public class Plugin : BaseUnityPlugin
     {
         class Speaker
@@ -16,12 +16,16 @@ namespace CanyonWindswept
             public AudioSource Original;
             public AudioSource Ours;
             public float BaseVolume;
+            public bool Silenced;
         }
 
         readonly List<Speaker> speakers = new List<Speaker>();
         ConfigEntry<float> volume, fadeOut, fadeIn, quietDelay;
         ConfigEntry<string> keyword;
+        ConfigEntry<bool> overrideCook;
         AudioClip clip;
+        bool showMenu;
+        Rect menuRect = new Rect(20f, 20f, 320f, 130f);
         float gain, quietTime, scanTimer;
         bool dumped;
 
@@ -33,6 +37,8 @@ namespace CanyonWindswept
             quietDelay = Config.Bind("Audio", "QuietDelaySeconds", 1.5f, "Silence required before fading in");
             keyword = Config.Bind("Detection", "ClipNameKeyword", "cook",
                 "Part of the official song's clip name. See LogOutput.log if speakers are not found");
+            overrideCook = Config.Bind("Audio", "OverrideCanyonCookoff", false,
+                "Silence Canyon Cookoff and always play Windswept");
             clip = LoadEmbeddedWav("WindsweptLoop.wav");
         }
 
@@ -68,7 +74,7 @@ namespace CanyonWindswept
             }
 
             quietTime = officialPlaying ? 0f : quietTime + Time.unscaledDeltaTime;
-            bool wanted = quietTime >= quietDelay.Value;
+            bool wanted = overrideCook.Value || quietTime >= quietDelay.Value;
             float seconds = Mathf.Max(0.05f, wanted ? fadeIn.Value : fadeOut.Value);
             gain = Mathf.MoveTowards(gain, wanted ? 1f : 0f, Time.unscaledDeltaTime / seconds);
 
@@ -97,6 +103,57 @@ namespace CanyonWindswept
                     s.Ours.Play();
                 }
             }
+        }
+
+        // Runs after the game's own Update, so the game can't turn the volume back up this frame.
+        // Volume is used rather than mute, which leaves the in-game mute button alone.
+        void LateUpdate()
+        {
+            if (clip == null) return;
+
+            foreach (var s in speakers)
+            {
+                if (s.Original == null) continue;
+
+                if (overrideCook.Value)
+                {
+                    if (s.Original.volume > 0.01f) s.BaseVolume = s.Original.volume;
+                    s.Original.volume = 0f;
+                    s.Silenced = true;
+                }
+                else if (s.Silenced)
+                {
+                    s.Original.volume = s.BaseVolume;
+                    s.Silenced = false;
+                }
+            }
+        }
+
+        // The menu is drawn on the desktop game window, not inside the headset
+        void OnGUI()
+        {
+            var e = Event.current;
+            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.F5)
+            {
+                showMenu = !showMenu;
+                e.Use();
+            }
+
+            if (showMenu)
+                menuRect = GUI.Window(73105, menuRect, DrawMenu, "Canyon Windswept (F5 to hide)");
+        }
+
+        void DrawMenu(int id)
+        {
+            GUILayout.Label("Windswept volume: " + Mathf.RoundToInt(volume.Value * 100f) + "%");
+            float chosen = GUILayout.HorizontalSlider(volume.Value, 0f, 1f);
+            if (!Mathf.Approximately(chosen, volume.Value)) volume.Value = chosen;
+
+            GUILayout.Space(12f);
+            string label = overrideCook.Value ? "Override Canyon Cookoff: ON" : "Override Canyon Cookoff: OFF";
+            if (GUILayout.Button(label, GUILayout.Height(30f))) overrideCook.Value = !overrideCook.Value;
+
+            GUI.DragWindow();
         }
 
         void StopAll()
